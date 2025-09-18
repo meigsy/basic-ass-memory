@@ -1,0 +1,69 @@
+# Dockerfile
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+
+# Copy app
+COPY main.py .
+
+# Run app
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+---
+
+# requirements.txt
+fastapi==0.104.1
+uvicorn==0.24.0
+google-auth==2.23.4
+google-oauth2-tool==0.0.3
+
+---
+
+# cloudbuild.yaml
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['build', '-t', 'gcr.io/$PROJECT_ID/mcp-server:latest', '.']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', 'gcr.io/$PROJECT_ID/mcp-server:latest']
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'gcloud'
+    args:
+      - 'run'
+      - 'deploy'
+      - 'mcp-server'
+      - '--image=gcr.io/$PROJECT_ID/mcp-server:latest'
+      - '--region=us-central1'
+      - '--allow-unauthenticated'
+
+---
+
+# terraform.tfvars
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+
+# Optional: Add Google OAuth for enterprise SSO
+# google_oauth_client_id     = "your-client-id"
+# google_oauth_client_secret = "your-client-secret"
+
+---
+
+# deploy.sh
+#!/bin/bash
+set -e
+
+# Deploy infrastructure
+terraform init
+terraform plan
+terraform apply -auto-approve
+
+# Build and deploy app
+gcloud builds submit --config cloudbuild.yaml
+
+echo "MCP Server deployed!"
+echo "URL: $(terraform output -raw mcp_server_url)"
