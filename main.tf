@@ -91,14 +91,14 @@ resource "google_project_service" "apis" {
 
 # Cloud Run service for MCP server
 resource "google_cloud_run_v2_service" "mcp_server" {
-  name     = "mcp-${var.project_id}-server"
+  name     = "${var.project_id}-server"
   location = var.region
   project  = var.project_id
 
   template {
     containers {
       # Use exact image digest for guaranteed updates
-      image = "gcr.io/${var.project_id}/mcp-${var.project_id}-server@${var.image_digest}"
+      image = "gcr.io/${var.project_id}/${var.project_id}-server@${var.image_digest}"
 
       env {
         name  = "GCP_PROJECT_ID"
@@ -147,7 +147,7 @@ resource "google_cloud_run_v2_service" "mcp_server" {
 # Service account for Cloud Run
 resource "google_service_account" "cloud_run" {
   project      = var.project_id
-  account_id   = "mcp-${var.project_id}-sa"
+  account_id   = "${var.project_id}-sa"
   display_name = "MCP Server Service Account"
 }
 
@@ -200,12 +200,31 @@ output "identity_platform_config" {
   }
 }
 
-output "oauth_setup_required" {
-  description = "Manual OAuth setup required for personal projects"
+# Service account for OAuth (100% IAC approach)
+resource "google_service_account" "oauth_client" {
+  project      = var.project_id
+  account_id   = "mcp-oauth-client"
+  display_name = "MCP Server OAuth Client"
+  description  = "Service account for MCP server OAuth authentication"
+}
+
+# Service account key for OAuth client credentials
+resource "google_service_account_key" "oauth_client" {
+  service_account_id = google_service_account.oauth_client.name
+  public_key_type    = "TYPE_X509_PEM_FILE"
+}
+
+output "oauth_credentials" {
+  description = "100% IAC OAuth credentials for Claude.ai integration"
   value = {
-    message = "Create OAuth credentials manually in Google Cloud Console"
-    url     = "https://console.cloud.google.com/apis/credentials?project=${var.project_id}"
+    client_email = google_service_account.oauth_client.email
+    client_id    = google_service_account.oauth_client.unique_id
+    private_key  = base64decode(google_service_account_key.oauth_client.private_key)
+    auth_uri     = "https://accounts.google.com/o/oauth2/auth"
+    token_uri    = "https://oauth2.googleapis.com/token"
+    project_id   = var.project_id
   }
+  sensitive = true
 }
 
 variable "custom_domain" {

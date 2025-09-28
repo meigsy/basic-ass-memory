@@ -1,9 +1,9 @@
 steps:
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['build', '-t', 'gcr.io/$PROJECT_ID/mcp-$PROJECT_ID-server:latest', '.']
+    args: ['build', '-t', 'gcr.io/$PROJECT_ID/$PROJECT_ID-server:latest', '.']
 
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', 'gcr.io/$PROJECT_ID/mcp-$PROJECT_ID-server:latest']
+    args: ['push', 'gcr.io/$PROJECT_ID/$PROJECT_ID-server:latest']
 
 # Note: Cloud Run deployment handled by Terraform
 # This build just creates the container image

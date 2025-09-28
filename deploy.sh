@@ -70,11 +70,11 @@ if [[ "$BUILD_IMAGE" == "true" ]]; then
   gcloud builds submit --config cloudbuild.yaml --project "$GCP_PROJECT_ID"
   
   echo "[DEPLOY] Getting new image digest..."
-  IMAGE_DIGEST=$(gcloud container images describe gcr.io/$GCP_PROJECT_ID/mcp-$GCP_PROJECT_ID-server:latest --format="value(image_summary.digest)" --project=$GCP_PROJECT_ID)
+  IMAGE_DIGEST=$(gcloud container images describe gcr.io/$GCP_PROJECT_ID/$GCP_PROJECT_ID-server:latest --format="value(image_summary.digest)" --project=$GCP_PROJECT_ID)
   echo "[DEPLOY] New image digest: $IMAGE_DIGEST"
 else
   echo "[DEPLOY] Getting current image digest..."
-  IMAGE_DIGEST=$(gcloud container images describe gcr.io/$GCP_PROJECT_ID/mcp-$GCP_PROJECT_ID-server:latest --format="value(image_summary.digest)" --project=$GCP_PROJECT_ID 2>/dev/null || echo "")
+  IMAGE_DIGEST=$(gcloud container images describe gcr.io/$GCP_PROJECT_ID/$GCP_PROJECT_ID-server:latest --format="value(image_summary.digest)" --project=$GCP_PROJECT_ID 2>/dev/null || echo "")
   
   if [[ -z "$IMAGE_DIGEST" ]]; then
     echo "[ERROR] No existing image found. Run with --build flag to create initial image."
@@ -97,7 +97,8 @@ echo "[DEPLOY] MCP Server deployed!"
 echo "URL: $(terraform output -raw mcp_server_url)"
 echo "Health: $(terraform output -raw mcp_server_url)/health"
 
-# Show OAuth setup instructions for personal projects
+# Show 100% IAC OAuth credentials
 echo ""
-echo "[OAUTH] Manual OAuth setup required:"
-terraform output oauth_setup_required
+echo "[OAUTH] 100% Infrastructure as Code OAuth credentials generated!"
+echo "Service Account: $(terraform output -json oauth_credentials | jq -r '.client_email')"
+echo "Client ID: $(terraform output -json oauth_credentials | jq -r '.client_id')"
