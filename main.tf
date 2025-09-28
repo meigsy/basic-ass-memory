@@ -8,12 +8,30 @@ terraform {
       version = "~> 5.0"
     }
   }
+  # Using local backend for now
+  # backend "gcs" {
+  #   bucket = "your-project-tfstate"
+  #   prefix = "terraform/state"
+  # }
 }
 
+
 variable "project_id" {
-  description = "GCP Project ID"
+  description = "GCP Project ID (from env var)"
   type        = string
+  
+  validation {
+    condition     = length(var.project_id) > 0
+    error_message = "GCP_PROJECT_ID required. Set TF_VAR_project_id environment variable."
+  }
 }
+
+variable "billing_account" {
+  description = "GCP Billing Account ID (from env var)"
+  type        = string
+  default     = ""
+}
+
 
 variable "region" {
   description = "GCP Region"
@@ -21,57 +39,66 @@ variable "region" {
   default     = "us-central1"
 }
 
+# Link billing account to existing project
+resource "google_billing_project_info" "project" {
+  count           = var.billing_account != "" ? 1 : 0
+  project         = var.project_id
+  billing_account = var.billing_account
+}
+
 # Enable required APIs
 resource "google_project_service" "apis" {
   for_each = toset([
-    "identitytoolkit.googleapis.com",    # Identity Platform
-    "run.googleapis.com",                 # Cloud Run
-    "cloudbuild.googleapis.com"           # For deployment
+    "cloudresourcemanager.googleapis.com", # Cloud Resource Manager
+    "cloudbilling.googleapis.com",         # Cloud Billing
+    "identitytoolkit.googleapis.com",      # Identity Platform
+    "run.googleapis.com",                   # Cloud Run
+    "cloudbuild.googleapis.com",            # For deployment
+    "secretmanager.googleapis.com",         # Secret Manager
+    "iap.googleapis.com"                    # IAP for OAuth client creation
   ])
 
   project = var.project_id
   service = each.value
+  
+  depends_on = [google_billing_project_info.project]
 }
 
-# Enable Identity Platform (this is the key piece)
-resource "google_identity_platform_config" "default" {
-  project = var.project_id
+# TODO: Identity Platform configuration - temporarily disabled due to quota project issues
+# resource "google_identity_platform_config" "default" {
+#   project = var.project_id
+#
+#   sign_in {
+#     email {
+#       enabled = true
+#     }
+#
+#     anonymous {
+#       enabled = false
+#     }
+#   }
+#
+#   depends_on = [google_project_service.apis]
+# }
 
-  # Enable sign-in providers you want
-  sign_in {
-    email {
-      enabled = true
-    }
 
-    # Optional: Add Google provider
-    anonymous {
-      enabled = false
-    }
-  }
+# Note: For personal projects, OAuth credentials need to be created manually
+# in Google Cloud Console > APIs & Services > Credentials
+# This is a GCP limitation - IAP brands require organization membership
 
-  depends_on = [google_project_service.apis]
-}
-
-# Optional: Add Google OAuth provider for enterprise SSO
-resource "google_identity_platform_default_supported_idp_config" "google" {
-  project   = var.project_id
-  idp_id    = "google.com"
-  client_id = var.google_oauth_client_id
-  client_secret = var.google_oauth_client_secret
-  enabled   = true
-
-  depends_on = [google_identity_platform_config.default]
-}
+# For now, Identity Platform will use default Google OAuth
+# You'll need to configure OAuth credentials manually for production use
 
 # Cloud Run service for MCP server
 resource "google_cloud_run_v2_service" "mcp_server" {
-  name     = "mcp-server"
+  name     = "mcp-${var.project_id}-server"
   location = var.region
   project  = var.project_id
 
   template {
     containers {
-      image = "gcr.io/${var.project_id}/mcp-server:latest"
+      # Use exact image digest for guaranteed updates
+      image = "gcr.io/${var.project_id}/mcp-${var.project_id}-server@${var.image_digest}"
 
       env {
         name  = "GCP_PROJECT_ID"
@@ -80,7 +107,12 @@ resource "google_cloud_run_v2_service" "mcp_server" {
 
       env {
         name  = "SERVER_BASE_URL"
-        value = "https://${google_cloud_run_v2_service.mcp_server.uri}"
+        value = var.custom_domain != "" ? "https://${var.custom_domain}" : ""
+      }
+
+      env {
+        name  = "ALLOWED_USERS"
+        value = var.allowed_users
       }
 
       ports {
@@ -94,6 +126,9 @@ resource "google_cloud_run_v2_service" "mcp_server" {
         }
       }
     }
+
+    # Service account for Secret Manager access
+    service_account = google_service_account.cloud_run.email
 
     scaling {
       min_instance_count = 0
@@ -109,7 +144,16 @@ resource "google_cloud_run_v2_service" "mcp_server" {
   depends_on = [google_project_service.apis]
 }
 
-# Make Cloud Run publicly accessible
+# Service account for Cloud Run
+resource "google_service_account" "cloud_run" {
+  project      = var.project_id
+  account_id   = "mcp-${var.project_id}-sa"
+  display_name = "MCP Server Service Account"
+}
+
+
+
+# Make Cloud Run publicly accessible (required for OAuth)
 resource "google_cloud_run_v2_service_iam_binding" "public" {
   project  = var.project_id
   location = var.region
@@ -140,6 +184,14 @@ output "mcp_server_url" {
   value       = google_cloud_run_v2_service.mcp_server.uri
 }
 
+output "env_validation" {
+  description = "Environment validation status"
+  value = {
+    project_id = var.project_id
+    status     = "configured"
+  }
+}
+
 output "identity_platform_config" {
   description = "Identity Platform project config"
   value = {
@@ -148,18 +200,12 @@ output "identity_platform_config" {
   }
 }
 
-# Variables for optional features
-variable "google_oauth_client_id" {
-  description = "Google OAuth Client ID (optional)"
-  type        = string
-  default     = ""
-}
-
-variable "google_oauth_client_secret" {
-  description = "Google OAuth Client Secret (optional)"
-  type        = string
-  default     = ""
-  sensitive   = true
+output "oauth_setup_required" {
+  description = "Manual OAuth setup required for personal projects"
+  value = {
+    message = "Create OAuth credentials manually in Google Cloud Console"
+    url     = "https://console.cloud.google.com/apis/credentials?project=${var.project_id}"
+  }
 }
 
 variable "custom_domain" {
@@ -167,3 +213,27 @@ variable "custom_domain" {
   type        = string
   default     = ""
 }
+
+variable "allowed_users" {
+  description = "Comma-separated list of allowed user emails (from env var)"
+  type        = string
+  default     = ""
+}
+
+variable "image_digest" {
+  description = "Container image digest (from deploy script)"
+  type        = string
+}
+
+# Generate .env template if it doesn't exist
+resource "local_file" "env_template" {
+  count = !fileexists(".env") ? 1 : 0
+  
+  filename = ".env"
+  content = templatefile("${path.module}/.env.example", {})
+  
+  lifecycle {
+    ignore_changes = [content]
+  }
+}
+

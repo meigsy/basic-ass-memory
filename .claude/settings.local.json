@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(chmod:*)",
+      "Bash(gcloud builds log:*)",
+      "Bash(curl:*)",
+      "Bash(gcloud run services describe:*)",
+      "Bash(gcloud logs read:*)",
+      "Bash(gcloud run services logs read:*)",
+      "Bash(gcloud beta run services logs read:*)"
+    ],
+    "deny": []
+  }
+}
